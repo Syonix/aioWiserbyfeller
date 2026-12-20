@@ -617,6 +617,37 @@ class WiserByFellerAPI:
         """Get the current configuration."""
         return await self.auth.request(HTTP_METHOD_GET, f"devices/config/{config_id}")
 
+    async def async_get_device_touch_display_config(self, config_id: str) -> dict:
+        """Get the touch display configuration of a device.
+
+        Only available for devices with touch display. Contains
+        backlight_brightness, backlight_timeout and touch_lock, plus
+        yellow_co2_warn_level, red_co2_warn_level and co2_wakeup on devices
+        with a CO2 sensor.
+
+        Args:
+            config_id: id received by async_get_device_config()
+
+        """
+        return await self.auth.request(
+            HTTP_METHOD_GET, f"devices/config/{config_id}/touch_display"
+        )
+
+    async def async_set_device_touch_display_config(
+        self, config_id: str, data: dict
+    ) -> dict:
+        """Change the touch display configuration of a device.
+
+        Only the given properties are changed. Optional properties can only be
+        changed if they are present in the configuration. Call
+        async_apply_device_config() afterwards to write it to the device.
+        """
+        return await self.auth.request(
+            HTTP_METHOD_PATCH,
+            f"devices/config/{config_id}/touch_display",
+            json=data,
+        )
+
     async def async_apply_device_config(self, config_id: str) -> dict:
         """Apply the current configuration."""
         return await self.auth.request(HTTP_METHOD_PUT, f"devices/config/{config_id}")
