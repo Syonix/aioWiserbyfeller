@@ -637,6 +637,31 @@ class WiserByFellerAPI:
 
     # Note: Use Device instance to ping a device
 
+    async def async_get_devices_faults(self) -> list[dict]:
+        """Get the pending faults of all devices.
+
+        Each entry contains exactly one fault (time, id, faults[output, code]).
+        The fault memory is not persistent and holds max. 24 faults. New and
+        gone faults are also pushed via websocket. Requires µGateway 6.0.50.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "devices/faults")
+
+    async def async_get_device_faults(self, device_id: str) -> list[dict]:
+        """Get the pending faults of one device."""
+        return await self.auth.request(HTTP_METHOD_GET, f"devices/{device_id}/faults")
+
+    async def async_delete_devices_faults(self) -> int:
+        """Delete the pending faults of all devices and return the count."""
+        data = await self.auth.request(HTTP_METHOD_DELETE, "devices/faults")
+        return data["deleted"]
+
+    async def async_delete_device_faults(self, device_id: str) -> int:
+        """Delete the pending faults of one device and return the count."""
+        data = await self.auth.request(
+            HTTP_METHOD_DELETE, f"devices/{device_id}/faults"
+        )
+        return data["deleted"]
+
     async def async_calibrate_motor_devices(self) -> dict:
         """Calibration of all motor-actuators.
 
