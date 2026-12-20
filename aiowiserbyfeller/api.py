@@ -1239,7 +1239,7 @@ class WiserByFellerAPI:
         """Get the list of currently installed firmware images per FWID."""
         return await self.auth.request(HTTP_METHOD_GET, "updater/installed")
 
-    async def async_install_firmware(self, fw_ids: list[str]) -> None:
+    async def async_install_firmware(self, fw_ids: list[str]) -> list[dict]:
         """Install previously deployed firmware images for the given FWIDs.
 
         This only triggers the installation and returns immediately. All
@@ -1247,7 +1247,7 @@ class WiserByFellerAPI:
         an empty list. The µGateway reboots after installing its own firmware
         and affected devices are inactive during the upgrade.
         """
-        await self.auth.request(
+        return await self.auth.request(
             HTTP_METHOD_POST, "updater/install", json={"FWIDs": fw_ids}
         )
 

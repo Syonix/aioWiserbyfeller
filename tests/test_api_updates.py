@@ -82,7 +82,9 @@ async def test_async_install_firmware(client_api_auth, mock_aioresponse):
         {"FWIDs": ["0x8694", "0x0100"]},
     )
 
-    await client_api_auth.async_install_firmware(["0x8694", "0x0100"])
+    actual = await client_api_auth.async_install_firmware(["0x8694", "0x0100"])
+
+    assert actual == []
 
 
 @pytest.mark.asyncio
