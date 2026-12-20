@@ -1137,6 +1137,71 @@ class WiserByFellerAPI:
         """
         await self.auth.request(HTTP_METHOD_POST, "system/network-reset")
 
+    # -- Firmware Updates ----------------------------------------------
+
+    async def async_get_updates_status(self) -> dict:
+        """Get the status of the last or currently running cloud update check.
+
+        Contains update_in_progress, installation_clearance and last_result
+        (null if no check has run since the last reboot). The µGateway runs
+        this check on its own and deploys downloaded firmware automatically.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "nubes/updates/status")
+
+    async def async_trigger_updates_check(self) -> None:
+        """Trigger a firmware update check via the IoT Hub in the background.
+
+        Checking, downloading and deploying updates can take quite some time.
+        Use async_get_updates_status() to track the progress.
+        """
+        await self.auth.request(HTTP_METHOD_POST, "nubes/updates/check")
+
+    async def async_get_updates_channel(self) -> str | None:
+        """Get the firmware release channel, e.g. "PREVIEW".
+
+        None means the official release channel.
+        """
+        data = await self.auth.request(HTTP_METHOD_GET, "nubes/updates/channel")
+        return data["target_name"]
+
+    async def async_set_updates_channel(self, target_name: str | None) -> None:
+        """Set the firmware release channel, None for the official channel."""
+        await self.auth.request(
+            HTTP_METHOD_POST,
+            "nubes/updates/channel",
+            json={"target_name": target_name},
+        )
+
+    async def async_get_updater_deployed(self) -> list[dict]:
+        """Get every deployed firmware version for each FWID.
+
+        Entries with "new": true are deployed but not yet installed.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "updater/deployed")
+
+    async def async_get_updater_installed(self) -> list[dict]:
+        """Get the list of currently installed firmware images per FWID."""
+        return await self.auth.request(HTTP_METHOD_GET, "updater/installed")
+
+    async def async_install_firmware(self, fw_ids: list[str]) -> None:
+        """Install previously deployed firmware images for the given FWIDs.
+
+        This only triggers the installation and returns immediately. All
+        installations are finished once async_get_updater_installing() returns
+        an empty list. The µGateway reboots after installing its own firmware
+        and affected devices are inactive during the upgrade.
+        """
+        await self.auth.request(
+            HTTP_METHOD_POST, "updater/install", json={"FWIDs": fw_ids}
+        )
+
+    async def async_get_updater_installing(self) -> list[dict]:
+        """Get the FWIDs of all devices that currently are installing new firmware.
+
+        An empty list means all installations are finished.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "updater/installing")
+
     # -- System Flags --------------------------------------------------
 
     async def async_get_system_flags(self) -> list[SystemFlag]:
