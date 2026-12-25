@@ -159,10 +159,12 @@ class HvacStateProperties:
 
         Available flags: remote_controlled, sensor_error, valve_error, noise, output_on, cooling
         """
-        if self.raw_state is None or "flags" not in self.raw_state:
+        if self.raw_state is None:
             return {}
 
-        return {k: bool(v) for k, v in self.raw_state["flags"].items()}
+        # The µGateway sends "flags": null while a group is being set up.
+        flags = self.raw_state.get("flags") or {}
+        return {k: bool(v) for k, v in flags.items()}
 
     def flag(self, identifier: str) -> bool | None:
         """Get the value of a specific flag."""

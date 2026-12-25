@@ -756,3 +756,12 @@ def test_thermostat_reference():
     ref = ThermostatReference(17, 0, "0x00012345")
 
     assert ref.unprefixed_address == "00012345"
+
+
+def test_hvac_group_null_flags():
+    """Flags sent as null by the µGateway during setup are treated as empty."""
+    group = HvacGroup({"id": 25, "loads": [1]}, None)
+    group.raw_state = {"on": True, "flags": None}
+
+    assert group.flags == {}
+    assert group.flag("cooling") is None
