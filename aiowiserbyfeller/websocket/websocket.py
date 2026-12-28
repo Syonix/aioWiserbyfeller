@@ -6,11 +6,20 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import json
 import logging
+import random
 
-import websockets.client
+import aiohttp
 
 DEFAULT_WATCHDOG_TIMEOUT = 900
+DEFAULT_PING_TIMEOUT = 10.0
+DEFAULT_MAX_ERRORS = 10
+DEFAULT_BACKOFF_INITIAL = 1.0
+DEFAULT_BACKOFF_MAX = 60.0
 LOGGER = logging.getLogger(__name__)
+
+
+class _ConnectionClosed(Exception):
+    """Signals that the WebSocket connection closed, triggering a reconnect attempt."""
 
 
 class WebsocketWatchdog:
@@ -35,12 +44,21 @@ class WebsocketWatchdog:
         self._logger = logger
         self._timeout = timeout_seconds
         self._timer_task: asyncio.TimerHandle | None = None
+        self._expire_task: asyncio.Task | None = None
 
     def cancel(self) -> None:
         """Cancel the watchdog."""
         if self._timer_task:
             self._timer_task.cancel()
             self._timer_task = None
+        if self._expire_task and not self._expire_task.done():
+            try:
+                current = asyncio.current_task()
+            except RuntimeError:
+                current = None
+            if self._expire_task is not current:
+                self._expire_task.cancel()
+            self._expire_task = None
 
     async def on_expire(self) -> None:
         """Log and act when the watchdog expires."""
@@ -49,6 +67,10 @@ class WebsocketWatchdog:
             getattr(self._action, "__name__", repr(self._action)),
         )
         await self._action()
+
+    def _schedule_expire(self) -> None:
+        """Schedule the async watchdog expiry callback."""
+        self._expire_task = asyncio.create_task(self.on_expire())
 
     async def trigger(self) -> None:
         """Reset the watchdog timeout."""
@@ -60,7 +82,7 @@ class WebsocketWatchdog:
             self._timer_task.cancel()
 
         self._timer_task = asyncio.get_running_loop().call_later(
-            self._timeout, lambda: asyncio.create_task(self.on_expire())
+            self._timeout, self._schedule_expire
         )
 
 
@@ -69,24 +91,37 @@ class Websocket:
 
     # pylint: disable=too-many-instance-attributes
 
-    def __init__(self, host: str, token: str, logger: logging.Logger = LOGGER):
+    def __init__(
+        self,
+        host: str,
+        token: str,
+        logger: logging.Logger = LOGGER,
+        session: aiohttp.ClientSession | None = None,
+    ):
         """Initialize.
 
         Args:
             host: Hostname or IP of µGateway
-            token: Secret token for connetion (see Auth.claim())
+            token: Secret token for connection (see Auth.claim())
             logger: The logger to use.
+            session: Optional aiohttp ClientSession to reuse for the WebSocket
+                connection. When omitted, an internal session is created and
+                closed automatically on disconnect or async_close().
 
         """
         self._host = host
         self._token = token
-        self._ws = None
-        self._subscribers = []
-        self._async_subscribers = []
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._task: asyncio.Task | None = None
+        self._session = session
+        self._owned_session: aiohttp.ClientSession | None = None
+        self._subscribers: list[Callable] = []
+        self._async_subscribers: list[Callable[..., Awaitable]] = []
         self._watchdog = WebsocketWatchdog(logger, self.on_watchdog_timeout)
         self._logger = logger
         self._errcount = 0
         self._idle = True
+        self._closing = False
 
     def subscribe(self, callback):
         """Add callback to be called when new data arrives."""
@@ -96,55 +131,163 @@ class Websocket:
         """Add async callback to be called when new data arrives."""
         self._async_subscribers.append(callback)
 
-    def init(self):
-        """Connect to µGateway."""
-        asyncio.create_task(self.connect())  # noqa: RUF006
+    def init(self) -> asyncio.Task:
+        """Connect to µGateway in a background task."""
+        if self._task is not None and not self._task.done():
+            return self._task
+        self._task = asyncio.create_task(self.connect())
+        return self._task
 
-    async def connect(self):
-        """Initiate connection and start message processing loop."""
-        self._idle = False
-        await self._watchdog.trigger()
+    def _backoff_delay(self) -> float:
+        """Calculate exponential reconnect backoff with jitter."""
+        base = min(
+            DEFAULT_BACKOFF_MAX,
+            DEFAULT_BACKOFF_INITIAL * (2 ** max(0, self._errcount - 1)),
+        )
+        return base * random.uniform(0.5, 1.0)
 
-        while True:
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Return the caller-provided session or lazily create an owned one."""
+        if self._session is not None:
+            return self._session
+        if self._owned_session is None or self._owned_session.closed:
+            self._owned_session = aiohttp.ClientSession()
+        return self._owned_session
+
+    async def _close_owned_session(self) -> None:
+        """Close the internally managed aiohttp session, if any."""
+        if self._owned_session is not None:
+            owned_session = self._owned_session
+            self._owned_session = None
+            if not getattr(owned_session, "closed", False):
+                try:
+                    await owned_session.close()
+                except Exception:  # noqa: BLE001
+                    self._logger.debug("Error closing owned aiohttp session, ignoring")
+
+    async def _consume_connection(self, session: aiohttp.ClientSession) -> None:
+        """Open one aiohttp WebSocket connection and process incoming messages."""
+        async with session.ws_connect(
+            f"ws://{self._host}/api",
+            headers={"Authorization": f"Bearer {self._token}"},
+        ) as ws:
+            self._ws = ws
+            await self._watchdog.trigger()
             try:
-                async for ws in websockets.client.connect(
-                    f"ws://{self._host}/api",
-                    extra_headers={"Authorization": f"Bearer {self._token}"},
-                ):
-                    try:
-                        async for message in ws:
-                            await self.on_message(message)
-                    except websockets.ConnectionClosed:
-                        self._errcount += 1
-                        if self._errcount > 10:
-                            self._logger.error(
-                                "µGateway websocket connection closed "
-                                "10 times. Exiting connection..."
-                            )
-                            break
-
-                        self._logger.warning(
-                            "µGateway websocket connection closed. Reconnecting..."
+                async for msg in ws:
+                    if msg.type == aiohttp.WSMsgType.TEXT:
+                        await self.on_message(msg.data)
+                    elif msg.type == aiohttp.WSMsgType.ERROR:
+                        exc = ws.exception()
+                        raise _ConnectionClosed(
+                            str(exc) if exc is not None else "WebSocket error"
                         )
-                        continue
-                    except (websockets.WebSocketException, ValueError) as e:
-                        self.on_error(e)
+                    elif msg.type in (
+                        aiohttp.WSMsgType.CLOSE,
+                        aiohttp.WSMsgType.CLOSING,
+                        aiohttp.WSMsgType.CLOSED,
+                    ):
+                        raise _ConnectionClosed("WebSocket closed")
+            finally:
+                self._ws = None
 
-                self._idle = True
-                break
+        raise _ConnectionClosed("WebSocket stream ended")
 
-            except (websockets.WebSocketException, ValueError) as e:
-                self.on_error(e)
-                break
+    async def _run_connection_attempt(self, session: aiohttp.ClientSession) -> bool:
+        """Run one connection attempt.
+
+        Returns:
+            True if the loop should continue reconnecting, False to stop.
+
+        """
+        try:
+            await self._consume_connection(session)
+        except (
+            _ConnectionClosed,
+            aiohttp.ClientError,
+            OSError,
+            asyncio.TimeoutError,
+        ) as exc:
+            if self._closing:
+                return False
+            self._watchdog.cancel()
+            self._errcount += 1
+            if self._errcount > DEFAULT_MAX_ERRORS:
+                self._logger.error(
+                    "µGateway websocket connection failed %s times (%s). "
+                    "Exiting connection...",
+                    DEFAULT_MAX_ERRORS,
+                    exc,
+                )
+                return False
+
+            delay = self._backoff_delay()
+            self._logger.warning(
+                "µGateway websocket disconnected (%s). Reconnecting in %.2fs...",
+                exc,
+                delay,
+            )
+            await asyncio.sleep(delay)
+            return True
+        except ValueError as exc:
+            self.on_error(exc)
+            return False
+        else:
+            return not self._closing
+
+    async def connect(self) -> None:
+        """Initiate connection and start message processing loop."""
+        self._closing = False
+        self._idle = False
+
+        try:
+            session = await self._get_session()
+
+            while not self._closing:
+                if not await self._run_connection_attempt(session):
+                    break
+        finally:
+            self._ws = None
+            self._watchdog.cancel()
+            await self._close_owned_session()
+            self._idle = True
+
+    def _call_subscriber(self, fn: Callable, data: object) -> None:
+        """Invoke a synchronous subscriber while isolating exceptions."""
+        try:
+            fn(data)
+        except Exception:
+            self._logger.exception("Error in websocket subscriber %r", fn)
+
+    async def _call_async_subscriber(
+        self, fn: Callable[..., Awaitable], data: object
+    ) -> None:
+        """Invoke an asynchronous subscriber while isolating exceptions."""
+        try:
+            await fn(data)
+        except Exception:
+            self._logger.exception("Error in async websocket subscriber %r", fn)
 
     async def on_message(self, message):
         """Process new message."""
-        data = json.loads(message)
+        try:
+            data = json.loads(message)
+        except json.JSONDecodeError as exc:
+            self._logger.warning(
+                "Ignoring malformed websocket JSON message (%s): %.200s",
+                exc,
+                message,
+            )
+            return
+
+        self._errcount = 0
         await self._watchdog.trigger()
-        for fn in self._subscribers:
-            fn(data)
-        for fn in self._async_subscribers:
-            await fn(data)
+
+        for fn in list(self._subscribers):
+            self._call_subscriber(fn, data)
+
+        for fn in list(self._async_subscribers):
+            await self._call_async_subscriber(fn, data)
 
     def on_error(self, exception: Exception):
         """Process error."""
@@ -161,20 +304,61 @@ class Websocket:
         self._errcount = 0
 
     async def async_close(self) -> None:
-        """Close the websocket connection if it exists."""
+        """Close the websocket connection, cancel the runner task, and clean up."""
+        self._closing = True
+        self._watchdog.cancel()
+
         if self._ws is not None:
+            ws = self._ws
+            self._ws = None
+            try:
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                self._logger.debug("Error closing WebSocket connection, ignoring")
+
+        if self._task is not None:
+            task = self._task
+            self._task = None
+            if not task.done():
+                try:
+                    current = asyncio.current_task()
+                except RuntimeError:
+                    current = None
+                if task is not current:
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:  # noqa: BLE001
+                        self._logger.debug(
+                            "Websocket task exited with error during close, ignoring"
+                        )
+
+        await self._close_owned_session()
+        self._idle = True
+
+    async def on_watchdog_timeout(self):
+        """Ping the websocket on watchdog timeout and close it if unresponsive."""
+        if self._ws is None or getattr(self._ws, "closed", True):
+            self._logger.warning(
+                "Watchdog timeout while websocket is disconnected. Idle: %s",
+                self._idle,
+            )
+            return
+
+        self._logger.warning(
+            "Watchdog timeout - sending ping to verify connection health"
+        )
+        try:
+            await asyncio.wait_for(self._ws.ping(), timeout=DEFAULT_PING_TIMEOUT)
+        except Exception:  # noqa: BLE001
+            self._logger.warning(
+                "Watchdog ping failed; closing stale websocket connection"
+            )
             try:
                 await self._ws.close()
             except Exception:  # noqa: BLE001
-                self._logger.debug("Error closing WebSocket connection, ignoring")
-            self._ws = None
-        self._watchdog.cancel()
-
-    async def on_watchdog_timeout(self):
-        """Warn about watchdog timeout.
-
-        Can be used as a default watchdog callback.
-        """
-        self._logger.warning(
-            "Watchdog timeout. Doing nothing for now... Idle: %s", self._idle
-        )
+                self._logger.debug("Error closing stale WebSocket connection, ignoring")
+        else:
+            await self._watchdog.trigger()
