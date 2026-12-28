@@ -162,3 +162,90 @@ async def test_ntp_config_async_refresh(client_api_auth, mock_aioresponse):
 
     assert config.interval == 12
     assert config.urls == ["ch.pool.ntp.org"]
+    assert config.synced is None
+
+
+@pytest.mark.asyncio
+async def test_ntp_config_synced_property(client_api_auth, mock_aioresponse):
+    """Test NtpConfig.synced property."""
+    response_json = {
+        "status": "success",
+        "data": {"interval": 12, "urls": ["ch.pool.ntp.org"], "synced": True},
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse, f"{BASE_URL}/time/ntpconfig", "GET", response_json
+    )
+
+    actual = await client_api_auth.async_get_time_ntp_config()
+    assert isinstance(actual, NtpConfig)
+    assert actual.synced is True
+
+    unsynced = NtpConfig(
+        {"interval": 12, "urls": ["ch.pool.ntp.org"], "synced": False},
+        client_api_auth.auth,
+    )
+    assert unsynced.synced is False
+
+
+@pytest.mark.asyncio
+async def test_async_get_time_gps_config(client_api_auth, mock_aioresponse):
+    """Test async_get_time_gps_config."""
+    response_json = {
+        "status": "success",
+        "data": {
+            "enabled": True,
+            "synced": True,
+            "utc": "2026-10-28T10:25:10",
+            "position": "+47.25+008.71+0568CRSWGS_84/",
+        },
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse, f"{BASE_URL}/time/gpsconfig", "GET", response_json
+    )
+
+    actual = await client_api_auth.async_get_time_gps_config()
+    assert actual == response_json["data"]
+
+
+@pytest.mark.asyncio
+async def test_async_set_time_gps_config(client_api_auth, mock_aioresponse):
+    """Test async_set_time_gps_config."""
+    request_json = {"enabled": True}
+    response_json = {
+        "status": "success",
+        "data": {"enabled": True, "synced": False, "utc": None, "position": None},
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/time/gpsconfig",
+        "PUT",
+        response_json,
+        request_json,
+    )
+
+    actual = await client_api_auth.async_set_time_gps_config(request_json)
+    assert actual == response_json["data"]
+
+
+@pytest.mark.asyncio
+async def test_async_patch_time_gps_config(client_api_auth, mock_aioresponse):
+    """Test async_patch_time_gps_config."""
+    request_json = {"enabled": False}
+    response_json = {
+        "status": "success",
+        "data": {"enabled": False, "synced": False, "utc": None, "position": None},
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/time/gpsconfig",
+        "PATCH",
+        response_json,
+        request_json,
+    )
+
+    actual = await client_api_auth.async_patch_time_gps_config(request_json)
+    assert actual == response_json["data"]

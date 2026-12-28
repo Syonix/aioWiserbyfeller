@@ -132,6 +132,27 @@ class WiserByFellerAPI:
         data = await self.auth.request(HTTP_METHOD_PATCH, "time/ntpconfig", json=data)
         return NtpConfig(data, self.auth)
 
+    async def async_get_time_gps_config(self) -> dict:
+        """Read the current GPS configuration and the last received GPS data.
+
+        Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "time/gpsconfig")
+
+    async def async_set_time_gps_config(self, config: dict) -> dict:
+        """Enable or disable GPS time as the system time source.
+
+        Expects ``{"enabled": bool}``. Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_PUT, "time/gpsconfig", json=config)
+
+    async def async_patch_time_gps_config(self, patch: dict) -> dict:
+        """Patch the GPS time configuration (same behavior as PUT).
+
+        Expects ``{"enabled": bool}``. Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_PATCH, "time/gpsconfig", json=patch)
+
     async def async_get_time_sun_info(self) -> dict:
         """Get current sun information.
 
@@ -384,6 +405,26 @@ class WiserByFellerAPI:
     async def async_get_load_state(self, load_id: int) -> dict:
         """Get only the id and state property of one load."""
         return await self.auth.request(HTTP_METHOD_GET, f"loads/{load_id}/state")
+
+    async def async_set_load_protection(
+        self, load_id: int, action: str | int, duration: int
+    ) -> dict:
+        """Command a protection action for one motor load.
+
+        Requires µGateway 6.0.49+.
+
+        Args:
+            load_id: Unique id of the motor load.
+            action: Protection action string (``off``, ``up``, ``down``,
+                ``stay and lock``, ``up and lock``, ``down and lock``,
+                ``down and tilt and lock``) or integer 0..6.
+            duration: Lock duration in minutes (0..255).
+
+        """
+        data = {"action": action, "duration": duration}
+        return await self.auth.request(
+            HTTP_METHOD_PUT, f"loads/{load_id}/protection", json=data
+        )
 
     async def async_find_loads(
         self, on: bool, time: int, blink_pattern: BlinkPattern, color: str
@@ -1597,6 +1638,22 @@ class WiserByFellerAPI:
         return await self.auth.request(
             HTTP_METHOD_DELETE, f"scripts/{script_name}/cron"
         )
+
+    async def async_get_script_content(self, script_name: str) -> bytes:
+        """Read the raw binary content of a script-file.
+
+        If ``script_name`` has no file extension, ``.py`` is appended by the
+        µGateway. Returns raw ``application/octet-stream`` bytes per OpenAPI 6.0.51.
+        """
+        return await self.auth.request_bytes(
+            HTTP_METHOD_GET, f"scripts/{script_name}/read"
+        )
+
+    # -- Database ------------------------------------------------------
+
+    async def async_get_database_hash(self) -> dict:
+        """Get the hash of the µGateway database without downloading it."""
+        return await self.auth.request(HTTP_METHOD_GET, "database/hash")
 
     # -- Buttons -------------------------------------------------------
 

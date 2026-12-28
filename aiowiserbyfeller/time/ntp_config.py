@@ -1,5 +1,7 @@
 """Support for ntp time configuration."""
 
+from __future__ import annotations
+
 from aiowiserbyfeller.auth import Auth
 
 
@@ -20,6 +22,11 @@ class NtpConfig:
     def urls(self) -> list:
         """List of URL or IP strings that defines which NTP servers to try in what order (without duplicates). May be empty."""
         return self.raw_data["urls"]
+
+    @property
+    def synced(self) -> bool | None:
+        """True if NTP has set the system time since the last startup (read-only)."""
+        return self.raw_data.get("synced")
 
     async def async_refresh(self):
         """Get current NTP config from µGateway."""

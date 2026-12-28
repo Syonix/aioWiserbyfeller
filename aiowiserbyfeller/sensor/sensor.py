@@ -57,3 +57,23 @@ class Sensor:
     def channel(self) -> int | None:
         """Channel of the sensor."""
         return self.raw_data.get("channel")
+
+    @property
+    def room(self) -> str | int | None:
+        """Reference id or name of the room assigned to the sensor."""
+        return self.raw_data.get("room")
+
+    @property
+    def displayed_name(self) -> str | None:
+        """Displayed name of the sensor."""
+        return self.raw_data.get("displayed_name")
+
+    @property
+    def cardinal_direction(self) -> int | None:
+        """Cardinal direction associated with the sensor."""
+        return self.raw_data.get("cardinal_direction")
+
+    @property
+    def weather_station_sensor(self) -> bool | None:
+        """Whether the sensor belongs to a weather station."""
+        return self.raw_data.get("weather_station_sensor")

@@ -868,3 +868,33 @@ def test_resolve_class_unknown_type(client_api_auth):
         {"type": "unknown_future_type", "sub_type": ""}
     )
     assert isinstance(result, Load)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "duration"),
+    [
+        ("up and lock", 30),
+        (0, 0),
+    ],
+)
+async def test_async_set_load_protection(
+    client_api_auth, mock_aioresponse, action, duration
+):
+    """Test async_set_load_protection with string and int actions."""
+    request_json = {"action": action, "duration": duration}
+    response_json = {
+        "status": "success",
+        "data": {"id": 12, "protection": request_json},
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/loads/12/protection",
+        "put",
+        response_json,
+        request_json,
+    )
+
+    actual = await client_api_auth.async_set_load_protection(12, action, duration)
+    assert actual == response_json["data"]

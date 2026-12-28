@@ -253,3 +253,30 @@ async def test_async_find_sensors(client_api_auth, mock_aioresponse):
     )
 
     assert actual == request_json
+
+
+def test_sensor_metadata_properties(client_api_auth):
+    """Test room, displayed_name, cardinal_direction, and weather_station_sensor."""
+    sensor = Sensor(
+        {
+            "id": 7,
+            "room": 3,
+            "displayed_name": "South Facade Wind",
+            "cardinal_direction": 180,
+            "weather_station_sensor": True,
+        },
+        client_api_auth.auth,
+    )
+    assert sensor.room == 3
+    assert sensor.displayed_name == "South Facade Wind"
+    assert sensor.cardinal_direction == 180
+    assert sensor.weather_station_sensor is True
+
+    sensor_str_room = Sensor({"id": 8, "room": "Living Room"}, client_api_auth.auth)
+    assert sensor_str_room.room == "Living Room"
+
+    sensor_empty = Sensor({"id": 9}, client_api_auth.auth)
+    assert sensor_empty.room is None
+    assert sensor_empty.displayed_name is None
+    assert sensor_empty.cardinal_direction is None
+    assert sensor_empty.weather_station_sensor is None
