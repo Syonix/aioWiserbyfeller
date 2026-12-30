@@ -26,7 +26,7 @@ class Motor(Load):
         """Set the target tilt of the cover (0..9)."""
         return await super().async_set_target_state({"tilt": tilt})
 
-    async def async_stop(self):
+    async def async_stop(self) -> None:
         """Stop the cover movement."""
         await super().async_ctrl(BUTTON_STOP, EVENT_CLICK)
         await self.async_refresh_state()

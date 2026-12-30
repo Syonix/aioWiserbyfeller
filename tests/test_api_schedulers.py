@@ -149,3 +149,15 @@ async def test_scheduler_async_refresh(client_api_auth, mock_aioresponse):
     assert scheduler.id == 7
     assert scheduler.name == "Morning hallway light scheduling"
     assert scheduler.icon == "tree.png"
+    assert scheduler.enabled is None
+
+
+def test_scheduler_enabled_property(client_api_auth):
+    """Test Scheduler.enabled property."""
+    enabled = Scheduler({**SCHEDULER_RAW, "enabled": True}, client_api_auth.auth)
+    disabled = Scheduler({**SCHEDULER_RAW, "enabled": False}, client_api_auth.auth)
+    missing = Scheduler(SCHEDULER_RAW, client_api_auth.auth)
+
+    assert enabled.enabled is True
+    assert disabled.enabled is False
+    assert missing.enabled is None

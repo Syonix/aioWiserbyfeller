@@ -1309,10 +1309,10 @@ class WiserByFellerAPI:
     async def async_create_system_flag(self, data: SystemFlag) -> SystemFlag:
         """Create a new system flag with given properties and a unique id."""
 
-        data = await self.auth.request(
+        response = await self.auth.request(
             HTTP_METHOD_POST, "system/flags", json=data.raw_data
         )
-        return SystemFlag(data, self.auth)
+        return SystemFlag(response, self.auth)
 
     async def async_get_system_flag(self, flag_id: int) -> SystemFlag:
         """Get one system flag by id with all its properties."""
@@ -1743,37 +1743,39 @@ class WiserByFellerAPI:
 
     # -- Helpers -------------------------------------------------------
 
-    def resolve_class(self, data: dict):
+    def resolve_class(self, data: dict) -> Load | Sensor:
         """Resolve this library's implementation class for given load or sensor."""
-        if data["type"] == LOAD_TYPE_ONOFF:
+        item_type = data.get("type")
+        sub_type = data.get("sub_type")
+        if item_type == LOAD_TYPE_ONOFF:
             return OnOff(data, self.auth)
-        if data["type"] == LOAD_TYPE_DIM:
+        if item_type == LOAD_TYPE_DIM:
             return Dim(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_NONE:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_NONE:
             return Dali(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_DALI_TW:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_DALI_TW:
             return DaliTw(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_DALI_RGB:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_DALI_RGB:
             return DaliRgbw(data, self.auth)
-        if data["type"] == LOAD_TYPE_MOTOR:
+        if item_type == LOAD_TYPE_MOTOR:
             return Motor(data, self.auth)
-        if data["type"] == LOAD_TYPE_HVAC:
+        if item_type == LOAD_TYPE_HVAC:
             return Hvac(data, self.auth)
-        if data["type"] == SENSOR_TYPE_BRIGHTNESS:
+        if item_type == SENSOR_TYPE_BRIGHTNESS:
             return Brightness(data, self.auth)
-        if data["type"] == SENSOR_TYPE_HAIL:
+        if item_type == SENSOR_TYPE_HAIL:
             return Hail(data, self.auth)
-        if data["type"] == SENSOR_TYPE_RAIN:
+        if item_type == SENSOR_TYPE_RAIN:
             return Rain(data, self.auth)
-        if data["type"] == SENSOR_TYPE_TEMPERATURE:
+        if item_type == SENSOR_TYPE_TEMPERATURE:
             return Temperature(data, self.auth)
-        if data["type"] == SENSOR_TYPE_WIND:
+        if item_type == SENSOR_TYPE_WIND:
             return Wind(data, self.auth)
-        if data["type"] == SENSOR_TYPE_HUMIDITY:
+        if item_type == SENSOR_TYPE_HUMIDITY:
             return Humidity(data, self.auth)
-        if data["type"] == SENSOR_TYPE_CO2:
+        if item_type == SENSOR_TYPE_CO2:
             return Co2(data, self.auth)
-        if data["type"] == SENSOR_TYPE_WINDOW:
+        if item_type == SENSOR_TYPE_WINDOW:
             return Window(data, self.auth)
 
         return Load(data, self.auth)

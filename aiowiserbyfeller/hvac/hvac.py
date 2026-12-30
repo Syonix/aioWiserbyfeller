@@ -43,8 +43,8 @@ class HvacStateProperties:
             return
 
         if "state" in raw_data:
-            self.raw_state = raw_data["state"]
-            del raw_data["state"]
+            raw_data = dict(raw_data)
+            self.raw_state = raw_data.pop("state")
 
         self._raw_data = raw_data
         self._thermostat_ref = (
@@ -206,7 +206,7 @@ class HvacGroup(HvacStateProperties):
         return self.raw_data.get("id")
 
     @property
-    def loads(self) -> dict[int]:
+    def loads(self) -> list[int] | None:
         """A list of load ids."""
         return self.raw_data.get("loads")
 
@@ -238,41 +238,40 @@ class HvacGroup(HvacStateProperties):
         The heating setup is not truly off: It turns back on, when the ambient temperature
         falls below 3°C to prevent frost damage.
         """
+        if self.raw_state is None:
+            return None
         return self.raw_state.get("on")
 
-    async def async_refresh(self):
+    async def async_refresh(self) -> None:
         """Fetch data from µGateway."""
-        data = await self._auth.request(HTTP_METHOD_GET, f"hvacgroups/{self.id}")
-        self.raw_state = data["state"]
-        del data["state"]
+        data = dict(await self._auth.request(HTTP_METHOD_GET, f"hvacgroups/{self.id}"))
+        self.raw_state = data.pop("state")
 
         self.raw_data = data
 
-    async def async_refresh_state(self):
+    async def async_refresh_state(self) -> None:
         """Fetch data from µGateway."""
         data = await self._auth.request(HTTP_METHOD_GET, f"hvacgroups/{self.id}")
         self.raw_state = data["state"]
 
-    async def async_set_target_state(self, target_state: dict):
+    async def async_set_target_state(self, target_state: dict) -> None:
         """Set target state."""
         data = await self._auth.request(
             HTTP_METHOD_PUT, f"hvacgroups/{self.id}/target_state", json=target_state
         )
         self.raw_state = data["target_state"]
 
-    async def async_set_target_temperature(self, target_temperature: float):
+    async def async_set_target_temperature(self, target_temperature: float) -> None:
         """Set target temperature state."""
-        return await self.async_set_target_state(
-            {"target_temperature": target_temperature}
-        )
+        await self.async_set_target_state({"target_temperature": target_temperature})
 
-    async def async_enable(self):
+    async def async_enable(self) -> None:
         """Set target state to 'enabled'."""
-        return await self.async_set_target_state({"on": True})
+        await self.async_set_target_state({"on": True})
 
-    async def async_disable(self):
+    async def async_disable(self) -> None:
         """Set target state to 'disabled'."""
-        return await self.async_set_target_state({"on": False})
+        await self.async_set_target_state({"on": False})
 
     async def async_replace_loads(self, load_ids: list[int]) -> None:
         """Replace the loads in an existing HVAC-Group."""
@@ -325,7 +324,7 @@ class HvacGroup(HvacStateProperties):
             HTTP_METHOD_PATCH, f"hvacgroups/{self.id}/bind"
         )
 
-    async def async_delete_thermostat_binding(self):
+    async def async_delete_thermostat_binding(self) -> None:
         """Delete an existing HVAC-Group binding from a thermostat."""
         if self.id is None:
             raise InvalidState(

@@ -28,6 +28,11 @@ class Scheduler:
         """Icon filename for the scheduler."""
         return self.raw_data.get("icon")
 
-    async def async_refresh(self):
+    @property
+    def enabled(self) -> bool | None:
+        """Whether the scheduler is enabled."""
+        return self.raw_data.get("enabled")
+
+    async def async_refresh(self) -> None:
         """Fetch data from µGateway."""
         self.raw_data = await self.auth.request("get", f"schedulers/{self.id}")

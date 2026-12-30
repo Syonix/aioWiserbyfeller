@@ -870,6 +870,12 @@ def test_resolve_class_unknown_type(client_api_auth):
     assert isinstance(result, Load)
 
 
+def test_resolve_class_missing_type_and_subtype(client_api_auth):
+    """Test resolve_class handles missing type or sub_type without KeyError."""
+    assert isinstance(client_api_auth.resolve_class({"id": 1}), Load)
+    assert isinstance(client_api_auth.resolve_class({"id": 2, "type": "dali"}), Load)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("action", "duration"),

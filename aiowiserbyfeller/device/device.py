@@ -111,7 +111,7 @@ class Device:
             else self.a.get("serial_nr")
         )
 
-    def validate_data(self):
+    def validate_data(self) -> None:
         """Validate if the API has sent all device identifying data fields.
 
         More information about why this method exists: https://github.com/Feller-AG/wiser-api/issues/43
