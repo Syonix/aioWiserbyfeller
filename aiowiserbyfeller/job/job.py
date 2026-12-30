@@ -20,6 +20,11 @@ class Job:
         return self.raw_data.get("id")
 
     @property
+    def name(self) -> str | None:
+        """Name of the job."""
+        return self.raw_data.get("name")
+
+    @property
     def target_states(self) -> list[dict]:
         """List of objects each with a load and state properties."""
         try:
@@ -64,12 +69,12 @@ class Job:
         except KeyError:
             return []
 
-    async def async_refresh(self):
+    async def async_refresh(self) -> None:
         """Fetch data from µGateway."""
         data = await self.auth.request("get", f"jobs/{self.id}")
         self.raw_data = data
 
-    async def async_trigger_states(self):
+    async def async_trigger_states(self) -> None:
         """Send all target states to their corresponding Loads.
 
         The flag values, button control and scripts are ignored by this method!
@@ -78,7 +83,7 @@ class Job:
         data = await self.auth.request("get", f"jobs/{self.id}/run")
         self.raw_data = data
 
-    async def async_trigger_flags(self):
+    async def async_trigger_flags(self) -> None:
         """Assign all flag values to their corresponding System Flags.
 
         The target states, button control and scripts are ignored by this method!
@@ -86,7 +91,7 @@ class Job:
         data = await self.auth.request("get", f"jobs/{self.id}/setflags")
         self.raw_data = data
 
-    async def async_trigger_ctrl(self):
+    async def async_trigger_ctrl(self) -> None:
         """Send the stored button control to all its Loads.
 
         The flag values, target states and scripts are ignored by this method!
@@ -97,7 +102,7 @@ class Job:
 
     # Note: Running specific ctrl endpoint omitted.
 
-    async def async_trigger_scripts(self):
+    async def async_trigger_scripts(self) -> None:
         """Execute all scripts of a job.
 
         Scripts must be uploaded before execution by the scripts service.
@@ -108,7 +113,7 @@ class Job:
         data = await self.auth.request("get", f"jobs/{self.id}/execute")
         self.raw_data = data
 
-    async def async_trigger_all(self):
+    async def async_trigger_all(self) -> None:
         """Trigger the whole job.
 
         Execute all target states, button controls, scripts and system flags.
@@ -118,7 +123,7 @@ class Job:
         data = await self.auth.request("get", f"jobs/{self.id}/trigger")
         self.raw_data = data
 
-    async def async_trigger_button(self, event_type: str, button_type: str):
+    async def async_trigger_button(self, event_type: str, button_type: str) -> None:
         """Send the button control from the URL path to all stored loads.
 
         The flag values, target states and scripts are ignored by this method!

@@ -39,7 +39,12 @@ class Button:
         """[read-only] sub-type of the button (e.g. `up down`)."""
         return self.raw_data.get("sub_type", "")
 
-    async def async_refresh(self):
+    @property
+    def job(self) -> int | None:
+        """ID of the job assigned to this button, if any."""
+        return self.raw_data.get("job")
+
+    async def async_refresh(self) -> None:
         """Fetch data from µGateway."""
         self.raw_data = await self.auth.request("get", f"buttons/{self.id}")
 

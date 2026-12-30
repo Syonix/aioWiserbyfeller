@@ -361,3 +361,13 @@ async def test_job_async_refresh(client_api_auth, mock_aioresponse):
     assert job.scripts[0] == "test.py"
     assert job.blocked_by == 10
     assert job.triggers[0] == 5
+    assert job.name is None
+
+
+def test_job_name_property(client_api_auth):
+    """Test Job.name property."""
+    named = Job({"id": 7, "name": "Evening lights"}, client_api_auth.auth)
+    unnamed = Job({"id": 7}, client_api_auth.auth)
+
+    assert named.name == "Evening lights"
+    assert unnamed.name is None

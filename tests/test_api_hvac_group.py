@@ -765,3 +765,20 @@ def test_hvac_group_null_flags():
 
     assert group.flags == {}
     assert group.flag("cooling") is None
+
+
+def test_hvac_group_raw_data_does_not_mutate_caller_dict():
+    """Assigning raw_data with a state key must not mutate the caller dict."""
+    caller_data = {"id": 25, "loads": [1, 2], "state": {"on": True}}
+    group = HvacGroup(caller_data, None)
+
+    assert "state" in caller_data
+    assert "state" not in group.raw_data
+    assert group.is_on is True
+    assert group.loads == [1, 2]
+
+
+def test_hvac_group_is_on_none_when_raw_state_missing():
+    """is_on returns None instead of raising when raw_state is None."""
+    group = HvacGroup({"id": 25, "loads": [1]}, None)
+    assert group.is_on is None

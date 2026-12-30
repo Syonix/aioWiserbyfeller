@@ -244,3 +244,12 @@ async def test_button_async_ping(client_api_auth, mock_aioresponse):
     )
 
     await button.async_ping(2000, BlinkPattern.RAMP, "#505050")
+
+
+def test_button_job_property(client_api_auth):
+    """Test Button.job property."""
+    with_job = Button({**BUTTON_DATA, "job": 42}, client_api_auth.auth)
+    without_job = Button(BUTTON_DATA, client_api_auth.auth)
+
+    assert with_job.job == 42
+    assert without_job.job is None

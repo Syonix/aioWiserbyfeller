@@ -424,3 +424,22 @@ async def test_system_condition_async_refresh(client_api_auth, mock_aioresponse)
     assert condition.value is True
     assert condition.expression == "not absent"
     assert condition.name == "Anwesend Neu"
+
+
+@pytest.mark.asyncio
+async def test_async_get_database_hash(client_api_auth, mock_aioresponse):
+    """Test async_get_database_hash."""
+    response_json = {
+        "status": "success",
+        "data": {
+            "algorithm": "sha256",
+            "value": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+    }
+
+    await prepare_test_authenticated(
+        mock_aioresponse, f"{BASE_URL}/database/hash", "get", response_json
+    )
+
+    actual = await client_api_auth.async_get_database_hash()
+    assert actual == response_json["data"]

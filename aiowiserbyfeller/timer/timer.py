@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from aiowiserbyfeller.auth import Auth
 
 
@@ -29,11 +31,11 @@ class Timer:
         return self.raw_data["job"]
 
     @property
-    def when(self) -> dict[str]:
+    def when(self) -> dict[str, Any]:
         """Time when to run the trigger, with properties every and at."""
         return self.raw_data["when"]
 
-    async def async_refresh(self):
-        """Get current NTP config from µGateway."""
+    async def async_refresh(self) -> None:
+        """Fetch data from µGateway."""
         data = await self.auth.request("get", f"timers/{self.id}")
         self.raw_data = data

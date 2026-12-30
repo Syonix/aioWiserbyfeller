@@ -132,6 +132,27 @@ class WiserByFellerAPI:
         data = await self.auth.request(HTTP_METHOD_PATCH, "time/ntpconfig", json=data)
         return NtpConfig(data, self.auth)
 
+    async def async_get_time_gps_config(self) -> dict:
+        """Read the current GPS configuration and the last received GPS data.
+
+        Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_GET, "time/gpsconfig")
+
+    async def async_set_time_gps_config(self, config: dict) -> dict:
+        """Enable or disable GPS time as the system time source.
+
+        Expects ``{"enabled": bool}``. Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_PUT, "time/gpsconfig", json=config)
+
+    async def async_patch_time_gps_config(self, patch: dict) -> dict:
+        """Patch the GPS time configuration (same behavior as PUT).
+
+        Expects ``{"enabled": bool}``. Requires µGateway 6.0.49+.
+        """
+        return await self.auth.request(HTTP_METHOD_PATCH, "time/gpsconfig", json=patch)
+
     async def async_get_time_sun_info(self) -> dict:
         """Get current sun information.
 
@@ -384,6 +405,26 @@ class WiserByFellerAPI:
     async def async_get_load_state(self, load_id: int) -> dict:
         """Get only the id and state property of one load."""
         return await self.auth.request(HTTP_METHOD_GET, f"loads/{load_id}/state")
+
+    async def async_set_load_protection(
+        self, load_id: int, action: str | int, duration: int
+    ) -> dict:
+        """Command a protection action for one motor load.
+
+        Requires µGateway 6.0.49+.
+
+        Args:
+            load_id: Unique id of the motor load.
+            action: Protection action string (``off``, ``up``, ``down``,
+                ``stay and lock``, ``up and lock``, ``down and lock``,
+                ``down and tilt and lock``) or integer 0..6.
+            duration: Lock duration in minutes (0..255).
+
+        """
+        data = {"action": action, "duration": duration}
+        return await self.auth.request(
+            HTTP_METHOD_PUT, f"loads/{load_id}/protection", json=data
+        )
 
     async def async_find_loads(
         self, on: bool, time: int, blink_pattern: BlinkPattern, color: str
@@ -1268,10 +1309,10 @@ class WiserByFellerAPI:
     async def async_create_system_flag(self, data: SystemFlag) -> SystemFlag:
         """Create a new system flag with given properties and a unique id."""
 
-        data = await self.auth.request(
+        response = await self.auth.request(
             HTTP_METHOD_POST, "system/flags", json=data.raw_data
         )
-        return SystemFlag(data, self.auth)
+        return SystemFlag(response, self.auth)
 
     async def async_get_system_flag(self, flag_id: int) -> SystemFlag:
         """Get one system flag by id with all its properties."""
@@ -1598,6 +1639,22 @@ class WiserByFellerAPI:
             HTTP_METHOD_DELETE, f"scripts/{script_name}/cron"
         )
 
+    async def async_get_script_content(self, script_name: str) -> bytes:
+        """Read the raw binary content of a script-file.
+
+        If ``script_name`` has no file extension, ``.py`` is appended by the
+        µGateway. Returns raw ``application/octet-stream`` bytes per OpenAPI 6.0.51.
+        """
+        return await self.auth.request_bytes(
+            HTTP_METHOD_GET, f"scripts/{script_name}/read"
+        )
+
+    # -- Database ------------------------------------------------------
+
+    async def async_get_database_hash(self) -> dict:
+        """Get the hash of the µGateway database without downloading it."""
+        return await self.auth.request(HTTP_METHOD_GET, "database/hash")
+
     # -- Buttons -------------------------------------------------------
 
     async def async_get_buttons(self) -> list[Button]:
@@ -1686,37 +1743,39 @@ class WiserByFellerAPI:
 
     # -- Helpers -------------------------------------------------------
 
-    def resolve_class(self, data: dict):
+    def resolve_class(self, data: dict) -> Load | Sensor:
         """Resolve this library's implementation class for given load or sensor."""
-        if data["type"] == LOAD_TYPE_ONOFF:
+        item_type = data.get("type")
+        sub_type = data.get("sub_type")
+        if item_type == LOAD_TYPE_ONOFF:
             return OnOff(data, self.auth)
-        if data["type"] == LOAD_TYPE_DIM:
+        if item_type == LOAD_TYPE_DIM:
             return Dim(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_NONE:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_NONE:
             return Dali(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_DALI_TW:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_DALI_TW:
             return DaliTw(data, self.auth)
-        if data["type"] == LOAD_TYPE_DALI and data["sub_type"] == LOAD_SUBTYPE_DALI_RGB:
+        if item_type == LOAD_TYPE_DALI and sub_type == LOAD_SUBTYPE_DALI_RGB:
             return DaliRgbw(data, self.auth)
-        if data["type"] == LOAD_TYPE_MOTOR:
+        if item_type == LOAD_TYPE_MOTOR:
             return Motor(data, self.auth)
-        if data["type"] == LOAD_TYPE_HVAC:
+        if item_type == LOAD_TYPE_HVAC:
             return Hvac(data, self.auth)
-        if data["type"] == SENSOR_TYPE_BRIGHTNESS:
+        if item_type == SENSOR_TYPE_BRIGHTNESS:
             return Brightness(data, self.auth)
-        if data["type"] == SENSOR_TYPE_HAIL:
+        if item_type == SENSOR_TYPE_HAIL:
             return Hail(data, self.auth)
-        if data["type"] == SENSOR_TYPE_RAIN:
+        if item_type == SENSOR_TYPE_RAIN:
             return Rain(data, self.auth)
-        if data["type"] == SENSOR_TYPE_TEMPERATURE:
+        if item_type == SENSOR_TYPE_TEMPERATURE:
             return Temperature(data, self.auth)
-        if data["type"] == SENSOR_TYPE_WIND:
+        if item_type == SENSOR_TYPE_WIND:
             return Wind(data, self.auth)
-        if data["type"] == SENSOR_TYPE_HUMIDITY:
+        if item_type == SENSOR_TYPE_HUMIDITY:
             return Humidity(data, self.auth)
-        if data["type"] == SENSOR_TYPE_CO2:
+        if item_type == SENSOR_TYPE_CO2:
             return Co2(data, self.auth)
-        if data["type"] == SENSOR_TYPE_WINDOW:
+        if item_type == SENSOR_TYPE_WINDOW:
             return Window(data, self.auth)
 
         return Load(data, self.auth)

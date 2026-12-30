@@ -135,12 +135,12 @@ class Load:
 
         return self.raw_state
 
-    async def async_refresh(self):
+    async def async_refresh(self) -> None:
         """Fetch data from µGateway."""
         self.raw_data = await self.auth.request("get", f"loads/{self.id}")
         await self.async_refresh_state()
 
-    async def async_refresh_state(self):
+    async def async_refresh_state(self) -> None:
         """Fetch data from µGateway."""
         data = await self.auth.request("get", f"loads/{self.id}/state")
         self.raw_state = data["state"]

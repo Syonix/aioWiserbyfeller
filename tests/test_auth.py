@@ -191,3 +191,25 @@ async def test_claim_without_source(client_auth, mock_aioresponse):
         "source should not be sent when source=None"
     )
     assert captured["json"] == {"user": "enduser"}
+
+
+@pytest.mark.asyncio
+async def test_request_bytes_token_missing(client_auth):
+    """Test request_bytes raises TokenMissing when token is required and unset."""
+    with pytest.raises(TokenMissing):
+        await client_auth.request_bytes("get", "scripts/test.py/read")
+
+
+@pytest.mark.asyncio
+async def test_request_bytes_invalid_json_error_envelope(client_auth, mock_aioresponse):
+    """Test request_bytes raises InvalidJson when JSON content-type is invalid."""
+    mock_aioresponse.get(
+        f"{BASE_URL}/scripts/test.py/read",
+        body="not json",
+        content_type="application/json",
+    )
+
+    with pytest.raises(InvalidJson):
+        await client_auth.request_bytes(
+            "get", "scripts/test.py/read", require_token=False
+        )

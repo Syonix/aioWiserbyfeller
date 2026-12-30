@@ -2,7 +2,13 @@
 
 import pytest
 
-from .conftest import BASE_URL, prepare_test_authenticated  # noqa: TID251
+from aiowiserbyfeller.errors import UnsuccessfulRequest
+
+from .conftest import (  # noqa: TID251
+    BASE_URL,
+    TEST_API_TOKEN,
+    prepare_test_authenticated,
+)
 
 
 @pytest.mark.asyncio
@@ -160,3 +166,34 @@ async def test_async_delete_script_cron(client_api_auth, mock_aioresponse):
     actual = await client_api_auth.async_delete_script_cron("hello_world.py")
 
     assert actual["cron_job"] == "* * * * * /scripts.hello_world.onCronEvent"
+
+
+@pytest.mark.asyncio
+async def test_async_get_script_content(client_api_auth, mock_aioresponse):
+    """Test async_get_script_content returns raw bytes from octet-stream."""
+    script_bytes = b"def onStart():\n    print('hello')\n"
+
+    def mock_callback(_url, **kwargs):
+        assert kwargs.get("headers")["authorization"] == f"Bearer: {TEST_API_TOKEN}"
+
+    mock_aioresponse.get(
+        f"{BASE_URL}/scripts/hello_world.py/read",
+        body=script_bytes,
+        content_type="application/octet-stream",
+        callback=mock_callback,
+    )
+
+    actual = await client_api_auth.async_get_script_content("hello_world.py")
+    assert actual == script_bytes
+
+
+@pytest.mark.asyncio
+async def test_async_get_script_content_json_error(client_api_auth, mock_aioresponse):
+    """Test async_get_script_content raises UnsuccessfulRequest on JSON error."""
+    mock_aioresponse.get(
+        f"{BASE_URL}/scripts/missing.py/read",
+        payload={"status": "error", "message": "script not found"},
+    )
+
+    with pytest.raises(UnsuccessfulRequest, match="script not found"):
+        await client_api_auth.async_get_script_content("missing.py")
