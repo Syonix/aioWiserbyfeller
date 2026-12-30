@@ -843,7 +843,8 @@ class WiserByFellerAPI:
         if job is not None:
             data["job"] = job
         result = await self.auth.request(HTTP_METHOD_POST, "smartbuttons", json=data)
-        return [SmartButton(button_data, self.auth) for button_data in result]
+        items = result if isinstance(result, list) else [result]
+        return [SmartButton(button_data, self.auth) for button_data in items]
 
     async def async_delete_smart_button(self, button_id: int) -> SmartButton:
         """Delete an existing SmartButton.
@@ -961,35 +962,35 @@ class WiserByFellerAPI:
             HTTP_METHOD_DELETE, "jobs/loads", json={"loads": load_ids}
         )
 
-    async def async_job_trigger_states(self, job_id: int):
+    async def async_job_trigger_states(self, job_id: int) -> None:
         """Send all target states to their corresponding Loads.
 
         The flag values, button control and scripts are ignored by this method!
         A successful response contains the Job.
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_states()
+        return await job.async_trigger_states()
 
-    async def async_trigger_flags(self, job_id: int):
+    async def async_trigger_flags(self, job_id: int) -> None:
         """Assign all flag values to their corresponding system flags.
 
         The target states, button control and scripts are ignored by this method!
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_flags()
+        return await job.async_trigger_flags()
 
-    async def async_trigger_ctrl(self, job_id: int):
+    async def async_trigger_ctrl(self, job_id: int) -> None:
         """Send the stored button control to all its loads.
 
         The flag values, target states and scripts are ignored by this method!
         A successful response contains the job.
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_ctrl()
+        return await job.async_trigger_ctrl()
 
     # Note: Running specific ctrl endpoint omitted.
 
-    async def async_trigger_scripts(self, job_id: int):
+    async def async_trigger_scripts(self, job_id: int) -> None:
         """Execute all scripts of a job.
 
         Scripts must be uploaded before execution by the scripts service.
@@ -998,9 +999,9 @@ class WiserByFellerAPI:
         In case of an exception the error response contains the last line of the traceback.
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_scripts()
+        return await job.async_trigger_scripts()
 
-    async def async_trigger_all(self, job_id: int):
+    async def async_trigger_all(self, job_id: int) -> None:
         """Trigger the whole job.
 
         Execute all target states, button controls, scripts and system flags.
@@ -1008,11 +1009,11 @@ class WiserByFellerAPI:
         In case of an exception the error response contains the last line of the traceback.
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_all()
+        return await job.async_trigger_all()
 
     async def async_trigger_button(
         self, job_id: int, event_type: str, button_type: str
-    ):
+    ) -> None:
         """Send the button control from the URL path to all stored loads.
 
         Send the button control from the URL path to all stored Loads.
@@ -1020,7 +1021,7 @@ class WiserByFellerAPI:
         A successful response contains the Job.
         """
         job = Job({"id": job_id}, self.auth)
-        return job.async_trigger_button(event_type, button_type)
+        return await job.async_trigger_button(event_type, button_type)
 
     # -- Group Ctrl ----------------------------------------------------
 
@@ -1617,7 +1618,8 @@ class WiserByFellerAPI:
         if "job" in kwargs:
             json["job"] = kwargs["job"]
         data = await self.auth.request(HTTP_METHOD_POST, "buttons", json=json)
-        return [Button(item, self.auth) for item in data]
+        items = data if isinstance(data, list) else [data]
+        return [Button(item, self.auth) for item in items]
 
     async def async_get_button(self, button_id: int) -> Button:
         """Get one button with all its properties."""

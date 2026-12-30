@@ -361,3 +361,23 @@ async def test_job_async_refresh(client_api_auth, mock_aioresponse):
     assert job.scripts[0] == "test.py"
     assert job.blocked_by == 10
     assert job.triggers[0] == 5
+
+
+@pytest.mark.asyncio
+async def test_api_job_trigger_helpers_are_awaited(client_api_auth, mock_aioresponse):
+    """Test all six WiserByFellerAPI job trigger helpers await the HTTP request."""
+    response_json = {"status": "success", "data": {"id": 7}}
+
+    for endpoint in ("run", "setflags", "ctrl", "execute", "trigger", "ctrl/click/on"):
+        await prepare_test_authenticated(
+            mock_aioresponse, f"{BASE_URL}/jobs/7/{endpoint}", "get", response_json
+        )
+
+    assert await client_api_auth.async_job_trigger_states(7) is None
+    assert await client_api_auth.async_trigger_flags(7) is None
+    assert await client_api_auth.async_trigger_ctrl(7) is None
+    assert await client_api_auth.async_trigger_scripts(7) is None
+    assert await client_api_auth.async_trigger_all(7) is None
+    assert await client_api_auth.async_trigger_button(7, "click", "on") is None
+
+    assert len(mock_aioresponse.requests) == 6
