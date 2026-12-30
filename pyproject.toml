@@ -26,7 +26,6 @@ classifiers = [
 ]
 dependencies = [
     "aiohttp",
-    "websockets"
 ]
 
 [project.optional-dependencies]
@@ -36,7 +35,6 @@ test = [
     "flake8",
     "pylint",
     "pytest",
-    "pytest-aiohttp",
     "pytest-aiohttp",
     "pytest-asyncio",
     "pytest-cov",
