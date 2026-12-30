@@ -1,7 +1,12 @@
 """aiowiserbyfeller Auth class tests."""
 
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from aiohttp import ClientConnectorError, ClientResponseError, ClientTimeout
 import pytest
 
+from aiowiserbyfeller.auth import DEFAULT_TIMEOUT, Auth
 from aiowiserbyfeller.errors import (
     AuthorizationFailed,
     InvalidJson,
@@ -191,3 +196,169 @@ async def test_claim_without_source(client_auth, mock_aioresponse):
         "source should not be sent when source=None"
     )
     assert captured["json"] == {"user": "enduser"}
+
+
+@pytest.mark.asyncio
+async def test_claim_raises_for_http_error(client_auth, mock_aioresponse):
+    """Test claim() calls raise_for_status() on HTTP error responses."""
+    mock_aioresponse.post(f"{BASE_URL}/account/claim", status=500)
+
+    with pytest.raises(ClientResponseError):
+        await client_auth.claim("installer")
+
+
+def test_auth_default_timeout_and_invalid_max_concurrency():
+    """Test default timeout is 30s and max_concurrency < 1 raises ValueError."""
+    session = MagicMock()
+    auth = Auth(session, "127.0.0.1")
+    assert auth.timeout == DEFAULT_TIMEOUT
+    assert auth.timeout.total == 30
+
+    custom = ClientTimeout(total=12)
+    auth_custom = Auth(session, "127.0.0.1", timeout=custom)
+    assert auth_custom.timeout == custom
+
+    with pytest.raises(ValueError, match="max_concurrency"):
+        Auth(session, "127.0.0.1", max_concurrency=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "put", "delete"])
+async def test_request_retries_idempotent_on_502_503(
+    client_auth, mock_aioresponse, method
+):
+    """Test idempotent methods retry up to 2 times on HTTP 502/503."""
+    client_auth.access_token = "tok"
+    register = getattr(mock_aioresponse, method)
+    register(f"{BASE_URL}/loads", status=502)
+    register(f"{BASE_URL}/loads", status=503)
+    register(f"{BASE_URL}/loads", payload={"status": "success", "data": [{"id": 1}]})
+
+    with patch("aiowiserbyfeller.auth.asyncio.sleep", AsyncMock()) as mock_sleep:
+        result = await client_auth.request(method, "loads")
+
+    assert result == [{"id": 1}]
+    assert mock_sleep.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["post", "patch"])
+async def test_request_does_not_retry_non_idempotent(
+    client_auth, mock_aioresponse, method
+):
+    """Test POST and PATCH are never retried on HTTP 502/503."""
+    client_auth.access_token = "tok"
+    register = getattr(mock_aioresponse, method)
+    register(f"{BASE_URL}/loads", status=502)
+    register(f"{BASE_URL}/loads", payload={"status": "success", "data": {"id": 1}})
+
+    with (
+        patch("aiowiserbyfeller.auth.asyncio.sleep", AsyncMock()) as mock_sleep,
+        pytest.raises(ClientResponseError),
+    ):
+        await client_auth.request(method, "loads")
+
+    mock_sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_request_retries_idempotent_on_timeout_and_connector_error(
+    client_auth, mock_aioresponse
+):
+    """Test GET retries on TimeoutError and ClientConnectorError up to 2 times."""
+    client_auth.access_token = "tok"
+    mock_aioresponse.get(f"{BASE_URL}/loads", exception=asyncio.TimeoutError())
+    mock_aioresponse.get(
+        f"{BASE_URL}/loads",
+        exception=ClientConnectorError(MagicMock(), OSError("refused")),
+    )
+    mock_aioresponse.get(
+        f"{BASE_URL}/loads", payload={"status": "success", "data": {"ok": True}}
+    )
+
+    with patch("aiowiserbyfeller.auth.asyncio.sleep", AsyncMock()) as mock_sleep:
+        result = await client_auth.request("get", "loads")
+
+    assert result == {"ok": True}
+    assert mock_sleep.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        "oops",
+        None,
+        {},
+        {"status": "success"},
+    ],
+)
+async def test_request_validates_json_envelope(client_auth, mock_aioresponse, payload):
+    """Test malformed JSON envelopes raise UnsuccessfulRequest, not KeyError/TypeError."""
+    client_auth.access_token = "tok"
+    mock_aioresponse.get(f"{BASE_URL}/info", payload=payload)
+
+    with pytest.raises(UnsuccessfulRequest):
+        await client_auth.request("get", "info")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {},
+        {"status": "success"},
+        {"status": "success", "data": {}},
+        {"status": "success", "data": []},
+    ],
+)
+async def test_claim_validates_json_envelope(client_auth, mock_aioresponse, payload):
+    """Test malformed claim envelopes raise UnsuccessfulRequest."""
+    mock_aioresponse.post(f"{BASE_URL}/account/claim", payload=payload)
+
+    with pytest.raises(UnsuccessfulRequest):
+        await client_auth.claim("installer")
+
+
+@pytest.mark.asyncio
+async def test_request_respects_max_concurrency_and_closes_response():
+    """Test max_concurrency semaphore caps in-flight requests and closes responses."""
+    in_flight = 0
+    max_seen = 0
+    entered = 0
+    exited = 0
+
+    class FakeResponse:
+        status = 200
+
+        async def __aenter__(self):
+            nonlocal in_flight, max_seen, entered
+            entered += 1
+            in_flight += 1
+            max_seen = max(max_seen, in_flight)
+            await asyncio.sleep(0.02)
+            return self
+
+        async def __aexit__(self, *args):
+            nonlocal in_flight, exited
+            in_flight -= 1
+            exited += 1
+
+        def raise_for_status(self):
+            return None
+
+        async def json(self):
+            return {"status": "success", "data": {"ok": True}}
+
+    fake_session = MagicMock()
+    fake_session.request = MagicMock(side_effect=lambda *a, **kw: FakeResponse())
+
+    auth = Auth(fake_session, "127.0.0.1", token="tok", max_concurrency=2)
+    results = await asyncio.gather(*(auth.request("get", "info") for _ in range(6)))
+
+    assert len(results) == 6
+    assert max_seen <= 2
+    assert entered == 6
+    assert exited == 6

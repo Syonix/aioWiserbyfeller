@@ -1005,3 +1005,70 @@ async def test_async_status_with_separate_colors(client_api_auth, mock_aiorespon
     await device.async_status(
         0, "#1abcf2", 50, 50, foreground_color="#1cf22b", background_color="#f21c1c"
     )
+
+
+@pytest.mark.asyncio
+async def test_device_async_status_discards_config_on_error(
+    client_api_auth, mock_aioresponse
+):
+    """Test Device.async_status discards the open device config if apply fails."""
+    config_response = {"status": "success", "data": {"id": "4294976294"}}
+    discard_response = {"status": "success", "data": {}}
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/devices/00000679/config",
+        "get",
+        config_response,
+    )
+    mock_aioresponse.put(
+        f"{BASE_URL}/devices/config/4294976294/inputs/0",
+        status=500,
+    )
+    mock_aioresponse.delete(
+        f"{BASE_URL}/devices/config/4294976294",
+        payload=discard_response,
+    )
+
+    device = Device(DEVICE_RAW_DATA, client_api_auth.auth)
+    from aiohttp import ClientResponseError  # noqa: PLC0415
+
+    with pytest.raises(ClientResponseError):
+        await device.async_status(0, "#1abcf2", 50, 50)
+
+    delete_calls = [
+        call
+        for (method, url), call in mock_aioresponse.requests.items()
+        if method.lower() == "delete"
+        and str(url).endswith("/devices/config/4294976294")
+    ]
+    assert len(delete_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_device_async_status_preserves_original_error_when_discard_fails(
+    client_api_auth, mock_aioresponse
+):
+    """Test discard failure does not mask the original async_status exception."""
+    from aiohttp import ClientResponseError  # noqa: PLC0415
+
+    config_response = {"status": "success", "data": {"id": "4294976294"}}
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/devices/00000679/config",
+        "get",
+        config_response,
+    )
+    mock_aioresponse.put(
+        f"{BASE_URL}/devices/config/4294976294/inputs/0",
+        status=500,
+    )
+    mock_aioresponse.delete(
+        f"{BASE_URL}/devices/config/4294976294",
+        status=500,
+    )
+
+    device = Device(DEVICE_RAW_DATA, client_api_auth.auth)
+    with pytest.raises(ClientResponseError):
+        await device.async_status(0, "#1abcf2", 50, 50)

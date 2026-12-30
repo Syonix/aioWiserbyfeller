@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 from aiowiserbyfeller.auth import Auth
 from aiowiserbyfeller.errors import UnexpectedGatewayResponse
 from aiowiserbyfeller.map import DEVICE_ALLOWED_EMPTY_FIELDS, DEVICE_CHECK_FIELDS
 from aiowiserbyfeller.util import get_device_name_by_fwid, get_device_name_by_hwid_a
+
+LOGGER = logging.getLogger(__name__)
 
 
 class Device:
@@ -169,11 +173,22 @@ class Device:
 
         config = await self.auth.request("get", f"devices/{self.id}/config")
 
-        await self.auth.request(
-            "put", f"devices/config/{config['id']}/inputs/{channel}", json=data
-        )
+        try:
+            await self.auth.request(
+                "put", f"devices/config/{config['id']}/inputs/{channel}", json=data
+            )
 
-        await self.auth.request("put", f"devices/config/{config['id']}")
+            await self.auth.request("put", f"devices/config/{config['id']}")
+        except Exception:
+            try:
+                await self.auth.request("delete", f"devices/config/{config['id']}")
+            except Exception:  # noqa: BLE001
+                LOGGER.debug(
+                    "Failed to discard device config %s after error",
+                    config["id"],
+                    exc_info=True,
+                )
+            raise
 
     async def async_refresh_properties(self) -> bool:
         """Refresh device properties.

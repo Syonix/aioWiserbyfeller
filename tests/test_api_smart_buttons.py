@@ -290,3 +290,36 @@ async def test_smart_button_async_refresh(client_api_auth, mock_aioresponse):
     assert button.device == "0001ebed"
     assert button.input_type == 1
     assert button.input_channel == 0
+
+
+@pytest.mark.asyncio
+async def test_async_create_smart_button_single_dict_response(
+    client_api_auth, mock_aioresponse
+):
+    """Test async_create_smart_button normalizes a single dict response to a list."""
+    response_json = {
+        "status": "success",
+        "data": {
+            "id": 9,
+            "job": 6,
+            "device": "0001ebed",
+            "device_addr": 125933,
+            "input_channel": 0,
+            "input_type": 1,
+        },
+    }
+    request_json = {"device": "0001ebed", "channel": 0}
+
+    await prepare_test_authenticated(
+        mock_aioresponse,
+        f"{BASE_URL}/smartbuttons",
+        "post",
+        response_json,
+        request_json,
+    )
+
+    actual = await client_api_auth.async_create_smart_button("0001ebed", 0)
+
+    assert len(actual) == 1
+    assert isinstance(actual[0], SmartButton)
+    assert actual[0].id == 9
