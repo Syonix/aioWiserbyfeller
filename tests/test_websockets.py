@@ -7,7 +7,11 @@ import aiohttp
 import pytest
 
 from aiowiserbyfeller import Websocket, WebsocketWatchdog
-from aiowiserbyfeller.websocket.websocket import DEFAULT_MAX_ERRORS
+from aiowiserbyfeller.websocket.websocket import (
+    DEFAULT_BACKOFF_MAX,
+    DEFAULT_HEARTBEAT,
+    DEFAULT_MAX_ERRORS,
+)
 
 
 def _make_text_msg(text: str) -> Mock:
@@ -206,6 +210,7 @@ async def test_connect_uses_injected_session_and_does_not_close_it(test_logger):
     session.ws_connect.assert_called_once_with(
         "ws://example.local/api",
         headers={"Authorization": "Bearer secret-token"},
+        heartbeat=DEFAULT_HEARTBEAT,
     )
     assert received == [{"status": "ok"}]
     assert ws.is_idle() is True
@@ -366,39 +371,226 @@ async def test_on_watchdog_timeout_logs_when_disconnected(test_logger):
 
 
 @pytest.mark.asyncio
-async def test_on_watchdog_timeout_pings_active_connection(test_logger):
-    """Test that watchdog timeout pings an open websocket and re-arms watchdog."""
+async def test_on_watchdog_timeout_closes_active_connection(test_logger):
+    """Test that watchdog timeout closes an open websocket to trigger reconnect."""
     ws = Websocket("host", "token", logger=test_logger)
     mock_ws = MagicMock()
     mock_ws.closed = False
-    mock_ws.ping = AsyncMock()
     mock_ws.close = AsyncMock()
     ws._ws = mock_ws  # noqa: SLF001
     ws._watchdog = AsyncMock()  # noqa: SLF001
 
     await ws.on_watchdog_timeout()
 
-    mock_ws.ping.assert_awaited_once()
-    mock_ws.close.assert_not_awaited()
-    ws._watchdog.trigger.assert_awaited_once()  # noqa: SLF001
+    mock_ws.close.assert_awaited_once()
+    ws._watchdog.trigger.assert_not_awaited()  # noqa: SLF001
 
 
 @pytest.mark.asyncio
-async def test_on_watchdog_timeout_closes_stale_connection_on_ping_failure(test_logger):
-    """Test that watchdog timeout closes the websocket when ping fails."""
+async def test_on_watchdog_timeout_ignores_close_error(test_logger):
+    """Test that watchdog timeout swallows errors raised by ws.close()."""
     ws = Websocket("host", "token", logger=test_logger)
     mock_ws = MagicMock()
     mock_ws.closed = False
-    mock_ws.ping = AsyncMock(side_effect=asyncio.TimeoutError())
-    mock_ws.close = AsyncMock()
+    mock_ws.close = AsyncMock(side_effect=RuntimeError("close boom"))
     ws._ws = mock_ws  # noqa: SLF001
-    ws._watchdog = AsyncMock()  # noqa: SLF001
 
     await ws.on_watchdog_timeout()
 
-    mock_ws.ping.assert_awaited_once()
     mock_ws.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_connect_passes_custom_heartbeat(test_logger):
+    """Test that custom heartbeat parameter is passed through to ws_connect."""
+    ctx, _mock_ws = _make_ws_context([_make_text_msg('{"status": "ok"}')])
+    session = _make_session(ctx)
+
+    ws = Websocket(
+        "example.local",
+        "secret-token",
+        logger=test_logger,
+        session=session,
+        heartbeat=30.0,
+    )
+    ws._watchdog = AsyncMock()  # noqa: SLF001
+    ws._watchdog.cancel = Mock()  # noqa: SLF001
+
+    async def stop(_data):
+        ws._closing = True  # noqa: SLF001
+
+    ws.async_subscribe(stop)
+    await ws.connect()
+
+    session.ws_connect.assert_called_once_with(
+        "ws://example.local/api",
+        headers={"Authorization": "Bearer secret-token"},
+        heartbeat=30.0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_watchdog_schedule_expire_cancels_prior_and_logs_error(test_logger):
+    """Test _schedule_expire cancels unfinished prior task and logs errors."""
+    started = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def slow_action():
+        started.set()
+        await gate.wait()
+
+    watchdog = WebsocketWatchdog(
+        logger=test_logger, action=slow_action, timeout_seconds=1.0
+    )
+    watchdog._schedule_expire()  # noqa: SLF001
+    first_task = watchdog._expire_task  # noqa: SLF001
+    await started.wait()
+
+    watchdog._schedule_expire()  # noqa: SLF001
+    second_task = watchdog._expire_task  # noqa: SLF001
+    assert first_task is not None
+    assert second_task is not None
+    assert second_task is not first_task
+
+    gate.set()
+    await second_task
+    assert first_task.cancelled()
+
+    async def failing_action():
+        raise RuntimeError("watchdog boom")
+
+    watchdog._action = failing_action  # noqa: SLF001
+    with patch.object(test_logger, "error") as mock_error:
+        watchdog._schedule_expire()  # noqa: SLF001
+        assert watchdog._expire_task is not None  # noqa: SLF001
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    mock_error.assert_called_once()
+    assert watchdog._expire_task is None  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", ["null", "[]", "[1, 2]", "123", '"hello"', "true"])
+async def test_on_message_non_dict_json_is_ignored(test_logger, payload):
+    """Test non-object JSON payloads are ignored without resetting _errcount."""
+    ws = Websocket("host", "token", logger=test_logger)
+    ws._errcount = 4  # noqa: SLF001
+    ws._watchdog = AsyncMock()  # noqa: SLF001
+
+    sync_cb = Mock()
+    async_cb = AsyncMock()
+    ws.subscribe(sync_cb)
+    ws.async_subscribe(async_cb)
+
+    with patch.object(ws._logger, "warning") as mock_warn:  # noqa: SLF001
+        await ws.on_message(payload)
+
+    mock_warn.assert_called_once()
+    sync_cb.assert_not_called()
+    async_cb.assert_not_awaited()
     ws._watchdog.trigger.assert_not_awaited()  # noqa: SLF001
+    assert ws._errcount == 4  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_connect_max_errors_none_uses_bounded_backoff_with_jitter(test_logger):
+    """Test max_errors=None retries past DEFAULT_MAX_ERRORS with bounded jitter."""
+    attempts_before_stop = DEFAULT_MAX_ERRORS + 5
+    session = MagicMock(spec=aiohttp.ClientSession)
+    session.closed = False
+    session.close = AsyncMock()
+    session.ws_connect = Mock(side_effect=aiohttp.ClientConnectionError("offline"))
+
+    ws = Websocket(
+        "host",
+        "token",
+        logger=test_logger,
+        session=session,
+        max_errors=None,
+    )
+    ws._watchdog = AsyncMock()  # noqa: SLF001
+    ws._watchdog.cancel = Mock()  # noqa: SLF001
+
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) >= attempts_before_stop:
+            ws._closing = True  # noqa: SLF001
+
+    with (
+        patch(
+            "aiowiserbyfeller.websocket.websocket.asyncio.sleep",
+            side_effect=fake_sleep,
+        ),
+        patch(
+            "aiowiserbyfeller.websocket.websocket.random.uniform",
+            return_value=0.75,
+        ),
+    ):
+        await ws.connect()
+
+    assert len(delays) == attempts_before_stop
+    assert session.ws_connect.call_count == attempts_before_stop
+    assert all(0 < delay <= DEFAULT_BACKOFF_MAX * 0.75 for delay in delays)
+    assert delays[-1] == DEFAULT_BACKOFF_MAX * 0.75
+    assert ws.is_idle() is True
+
+
+@pytest.mark.asyncio
+async def test_init_and_async_close_race_and_restart(test_logger):
+    """Test init() resets _closing, handles immediate close, and logs task errors."""
+    session = MagicMock(spec=aiohttp.ClientSession)
+    session.closed = False
+    session.close = AsyncMock()
+    session.ws_connect = Mock()
+
+    ws = Websocket("host", "token", logger=test_logger, session=session)
+    ws._watchdog = AsyncMock()  # noqa: SLF001
+    ws._watchdog.cancel = Mock()  # noqa: SLF001
+
+    # Immediate async_close() after init() prevents connect() from dialing.
+    task = ws.init()
+    await ws.async_close()
+    assert task.done()
+    session.ws_connect.assert_not_called()
+    assert ws._closing is True  # noqa: SLF001
+
+    # Calling connect() while _closing is True returns immediately.
+    await ws.connect()
+    session.ws_connect.assert_not_called()
+
+    # Calling init() again resets _closing and starts a new task.
+    ctx, _mock_ws = _make_ws_context([_make_text_msg('{"ok": true}')])
+    session.ws_connect = Mock(return_value=ctx)
+    received = asyncio.Event()
+
+    async def stop(_data):
+        received.set()
+        ws._closing = True  # noqa: SLF001
+
+    ws.async_subscribe(stop)
+    restarted = ws.init()
+    assert ws._closing is False  # noqa: SLF001
+    await asyncio.wait_for(received.wait(), timeout=2.0)
+    await restarted
+    assert ws.is_idle() is True
+
+    # Done callback logs unexpected task exceptions.
+    async def boom():
+        raise RuntimeError("task boom")
+
+    with (
+        patch.object(ws, "connect", side_effect=boom),
+        patch.object(test_logger, "error") as mock_error,
+    ):
+        failing_task = ws.init()
+        with pytest.raises(RuntimeError, match="task boom"):
+            await failing_task
+        await asyncio.sleep(0)
+
+    mock_error.assert_called_once()
 
 
 def test_is_idle_returns_idle_state():
